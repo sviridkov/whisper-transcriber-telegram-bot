@@ -29,6 +29,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 # internal modules
 from utils.language_selection import ask_language
+from utils.openai_backend import transcribe_audio_openai
 
 # config
 from config_loader import ConfigLoader
@@ -553,6 +554,22 @@ def log_stderr(line):
 # (always tries to use the gpu that's available with most free VRAM)
 # transcribe_audio function
 async def transcribe_audio(bot, update, audio_path, output_dir, youtube_url, video_info_message, include_header, model, device, language):
+    # --- OpenAI API backend branch ---
+    # When backend=openai in config.ini, skip GPU/local-whisper logic entirely
+    # and delegate to the remote API. Returns the same (created_files, raw_content)
+    # tuple shape, so callers do not need to change.
+    backend_settings = ConfigLoader.get_backend_settings()
+    if backend_settings.get("backend") == "openai":
+        return await _transcribe_via_openai_backend(
+            audio_path=audio_path,
+            output_dir=output_dir,
+            video_info_message=video_info_message,
+            include_header=include_header,
+            language=language,
+            backend_settings=backend_settings,
+        )
+    # --- End OpenAI branch — local Whisper continues below ---
+
     log_gpu_utilization()  # Log GPU utilization before starting transcription
 
     logger.info(f"Using device: {device} for transcription")
@@ -661,6 +678,41 @@ async def transcribe_audio(bot, update, audio_path, output_dir, youtube_url, vid
     except Exception as e:
         logger.error(f"An error occurred during transcription: {e}")
         return {}, ""
+
+async def _transcribe_via_openai_backend(
+    audio_path, output_dir, video_info_message, include_header, language, backend_settings
+):
+    """Wrap utils.openai_backend.transcribe_audio_openai with header injection
+    so the result mirrors what the local backend produces."""
+    model = backend_settings.get("openai_model", "gpt-4o-transcribe")
+    prompt = backend_settings.get("openai_prompt") or None
+
+    created_files, raw_content = await transcribe_audio_openai(
+        audio_path=audio_path,
+        output_dir=output_dir,
+        model=model,
+        language=language,
+        prompt=prompt,
+    )
+    if not created_files:
+        return {}, ""
+
+    if include_header and "txt" in created_files:
+        txt_path = created_files["txt"]
+        header = (
+            f"{video_info_message}\n\n"
+            f"[ Transcript generated via OpenAI API | model: `{model}` | language: `{language}` ]\n\n"
+        )
+        try:
+            with open(txt_path, "r", encoding="utf-8") as f:
+                body = f.read()
+            with open(txt_path, "w", encoding="utf-8") as f:
+                f.write(header + body)
+        except Exception as e:
+            logger.error(f"Error adding header to {txt_path}: {e}")
+
+    return created_files, raw_content
+
 
 # debugger for yt-dlp version
 async def debug_yt_dlp_version():

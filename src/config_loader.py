@@ -207,6 +207,16 @@ class ConfigLoader:
         config = cls.get_config()
         return config.getboolean('OwnerSettings', 'ping_owners_on_start', fallback=False)
 
+    @classmethod
+    def get_backend_settings(cls):
+        """Return backend selection + OpenAI-specific knobs."""
+        config = cls.get_config()
+        return {
+            'backend': config.get('Backend', 'backend', fallback='local').strip().lower(),
+            'openai_model': config.get('OpenAIBackend', 'model', fallback='gpt-4o-transcribe').strip(),
+            'openai_prompt': config.get('OpenAIBackend', 'prompt', fallback='').strip(),
+        }
+
 # Usage example:
 # from config_loader import ConfigLoader
 # notification_settings = ConfigLoader.get_notification_settings()
